@@ -85,7 +85,7 @@ export default function BillingPage() {
       if (!hospitalId || hospitalId === "—") return;
 
       const res = await fetch(
-        `http://localhost:5000/api/hospitals/${hospitalId}`
+        `http://localhost:5000/hospitals/${hospitalId}`
       );
       const data = await res.json();
 
@@ -147,7 +147,7 @@ export default function BillingPage() {
       }
 
       router.push(
-        `/final-bill?billId=${data.bill._id}&name=${encodeURIComponent(
+        `/receptionist/final-bill?billId=${data.bill._id}&name=${encodeURIComponent(
           patient.name
         )}&total=${totalAmount}`
       );

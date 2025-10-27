@@ -17,7 +17,7 @@ export default function PaymentSuccessPage() {
       </p>
 
       <button
-        onClick={() => router.push("/appointments")}
+        onClick={() => router.push("/receptionist/complete-appointment")}
         className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg"
       >
         Go Back

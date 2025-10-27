@@ -7,6 +7,13 @@ const { isLoggedIn } = require("../middleware/authMiddleware");
 // Receptionist registers patient
 router.post("/register-patient", isLoggedIn,appointmentsController.registerPatient);
 
+// Get all patients registered by receptionist
+router.get("/registerd-patients/:hospitalId", appointmentsController.getAllRegisteredPatients);
+
+// DELETE patient by phone or email
+router.delete("/registerd-patients/delete", appointmentsController.deletePatient);
+
+
 // Receptionist sets doctor availability
 router.post("/availability", isLoggedIn, appointmentsController.setDoctorAvailability);
 

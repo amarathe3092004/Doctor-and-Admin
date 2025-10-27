@@ -1,14 +1,15 @@
 "use client";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import api from "../../utils/api";
-import Sidebar from "../../components/Sidebar";
 import BillingPage from "@/components/Billing/BillingPage";
+import Sidebar from "@/components/Sidebar";
+import api from "@/utils/api";
+
 export default function AppointmentsPage() {
   const router = useRouter();
   const [tab, setTab] = useState("scheduled");
-  const [mode, setMode] = useState("book"); // "book" | "view"
-  const [viewTab, setViewTab] = useState("scheduled"); // inside View: "scheduled" | "recent"
+  const [mode, setMode] = useState("book");
+  const [viewTab, setViewTab] = useState("scheduled");
   const [currentPageScheduled, setCurrentPageScheduled] = useState(1);
   const [currentPageRecent, setCurrentPageRecent] = useState(1);
   const pageSize = 6;
@@ -26,10 +27,11 @@ export default function AppointmentsPage() {
   const [selectedAppointment, setSelectedAppointment] = useState(null);
   const [formData, setFormData] = useState({
     patientId: "",
+    patientName: "",
     reason: "",
     department: "",
     doctor: "",
-    date: "", // This will be initialized to today in useEffect
+    date: "",
     startTime: "",
     sessionType: "checkup",
     appointmentType: "In-person",
@@ -38,9 +40,48 @@ export default function AppointmentsPage() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [allMeetings, setAllMeetings] = useState([]);
   const [departments, setDepartments] = useState([]);
+  const [allDoctors, setAllDoctors] = useState([]);
   const [doctors, setDoctors] = useState([]);
   const [patients, setPatients] = useState([]);
+  const [filteredPatients, setFilteredPatients] = useState([]);
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const suggestionRef = useRef(null);
   const hospitalId = "HOSP01";
+
+  // Place this at the top of your component (e.g., inside AppointmentsPage)
+  useEffect(() => {
+    const fetchAllDoctors = async () => {
+      try {
+        const res = await api.get(`/receptionists/doctors/${hospitalId}`);
+        setDoctors(res.data.doctors || []);
+        console.log('Doctors API response', res.data);
+        const allDoctors = Array.isArray(res.data?.doctors)
+          ? res.data.doctors
+          : Array.isArray(res.data)
+          ? res.data
+          : [];
+        setDoctors(allDoctors);
+      } catch (error) {
+        console.error("Failed to fetch all doctors for appointment cards:", error);
+        setDoctors([]);
+      }
+    };
+    fetchAllDoctors();
+  }, []);
+
+  //For fetching docotr name in side cards
+  useEffect(() => {
+    if (!hospitalId) return;
+    const fetchDoctors = async () => {
+      try {
+        const res = await api.get(`/receptionists/doctors/${hospitalId}`);
+        setAllDoctors(res.data.doctors || []);
+      } catch (error) {
+        console.error("Failed to fetch doctor data:", error);
+      }
+    };
+    fetchDoctors();
+  }, [hospitalId]);
 
   useEffect(() => {
     const role = localStorage.getItem("hmsRole");
@@ -52,11 +93,10 @@ export default function AppointmentsPage() {
     const fetchInitialData = async () => {
       try {
         const appointmentsRes = await api.get(
-          `/appointments/hospital/${hospitalId}`
+          `/api/appointments/hospital/${hospitalId}`
         );
-        // Format and set appointments with computed timestamps
         const formattedAppointments = appointmentsRes.data.map((apt) => {
-          const startIso = `${apt.date}T${apt.slotStart}`; // YYYY-MM-DDTHH:mm
+          const startIso = `${apt.date}T${apt.slotStart}`;
           const endIso = `${apt.date}T${apt.slotEnd || apt.slotStart}`;
           const startMs = new Date(startIso).getTime();
           const endMs = new Date(endIso).getTime();
@@ -64,9 +104,10 @@ export default function AppointmentsPage() {
             ...apt,
             id: apt._id,
             patientName: apt.patientName || "Unknown Patient",
-            patientId: apt.patientId, // Ensure patientId is carried over
+            patientId: apt.patientId,
             startMs,
             endMs,
+            rawDate: apt.date,
             date: new Date(apt.date)
               .toLocaleDateString("en-GB", {
                 day: "2-digit",
@@ -93,14 +134,15 @@ export default function AppointmentsPage() {
         });
         setAllMeetings(formattedAppointments);
 
-        const deptsRes = await api.get(
-          `/appointments/departments/${hospitalId}`
+        const res = await api.get(
+          `/api/appointments/departments/${hospitalId}`
         );
-        setDepartments(deptsRes.data || []);
+        setDepartments(
+          Array.isArray(res.data.departments) ? res.data.departments : []
+        );
 
-        // Fetch patients
         const patientsRes = await api.get(
-          `/appointments/patients/hospital/${hospitalId}`
+          `/api/appointments/registerd-patients/${hospitalId}`
         );
         setPatients(patientsRes.data || []);
       } catch (error) {
@@ -110,6 +152,15 @@ export default function AppointmentsPage() {
 
     fetchInitialData();
   }, [router, hospitalId]);
+
+  const findDoctorName = (doctorValue) => {
+    const docObj = allDoctors.find(
+      d => d._id === doctorValue ||
+          d.id === doctorValue ||
+          d.doctor_id === doctorValue
+    );
+    return docObj?.name ?? doctorValue ?? "Unknown Doctor";
+  };
 
   useEffect(() => {
     if (formData.date && formData.doctor) {
@@ -123,10 +174,7 @@ export default function AppointmentsPage() {
             return;
           }
           const response = await api.get(
-            `/patient-appointments/available-slots`,
-            {
-              params: { doctorId, date: formData.date },
-            }
+            `/api/appointments/availability/${doctorId}/${formData.date}`
           );
           const slots = Array.isArray(response.data)
             ? response.data
@@ -141,12 +189,16 @@ export default function AppointmentsPage() {
             return hh * 60 + mm;
           };
           const sorted = (slots || [])
-            .filter((s) => s && s.slotStart)
+            .filter((s) => s && (s.start || s.slotStart))
+            .map((s) => ({
+              slotStart: s.start || s.slotStart,
+              slotEnd: s.end || s.slotEnd
+            }))
             .sort((a, b) => toMinutes(a.slotStart) - toMinutes(b.slotStart))
             .filter(
               (s, idx, arr) =>
                 idx === 0 || s.slotStart !== arr[idx - 1].slotStart
-            ); // de-duplicate
+            );
           setAvailableSlots(sorted);
         } catch (error) {
           console.error("Failed to fetch available slots:", error);
@@ -158,6 +210,52 @@ export default function AppointmentsPage() {
       setAvailableSlots([]);
     }
   }, [formData.date, formData.doctor, doctors]);
+
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (suggestionRef.current && !suggestionRef.current.contains(event.target)) {
+        setShowSuggestions(false);
+      }
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, []);
+
+  const handlePatientNameChange = (e) => {
+    const value = e.target.value;
+    setFormData((prev) => ({ ...prev, patientName: value, patientId: "" }));
+
+    if (value.trim().length > 0) {
+      const filtered = patients.filter((patient) => {
+        const fullName = (
+          patient.name ||
+          `${patient.firstName || ""} ${patient.lastName || ""}`.trim()
+        ).toLowerCase();
+        return fullName.includes(value.toLowerCase());
+      });
+      setFilteredPatients(filtered);
+      setShowSuggestions(true);
+    } else {
+      setFilteredPatients([]);
+      setShowSuggestions(false);
+    }
+  };
+
+  const handleSelectPatient = (patient) => {
+    const patientName =
+      patient.name ||
+      `${patient.firstName || ""} ${patient.lastName || ""}`.trim();
+    setFormData((prev) => ({
+      ...prev,
+      patientName: patientName,
+      patientId: patient._id || patient.id,
+    }));
+    setShowSuggestions(false);
+    setFilteredPatients([]);
+  };
 
   const handleInputChange = async (e) => {
     const { name, value } = e.target;
@@ -171,17 +269,16 @@ export default function AppointmentsPage() {
       }));
       if (value) {
         try {
-          const response = await api.get(`/appointments/doctors`, {
+          const response = await api.get("/api/appointments/doctors", {
             params: { hospitalId, department: value },
           });
-          const payload = Array.isArray(response.data)
-            ? response.data
-            : Array.isArray(response.data?.doctors)
+          const payload = Array.isArray(response.data?.doctors)
             ? response.data.doctors
+            : Array.isArray(response.data)
+            ? response.data
             : [];
           setDoctors(payload || []);
         } catch (error) {
-          console.error("Failed to fetch doctors:", error);
           setDoctors([]);
         }
       } else {
@@ -191,56 +288,73 @@ export default function AppointmentsPage() {
       setFormData((prev) => ({ ...prev, [name]: value }));
     }
   };
+
+  useEffect(() => {
+    if (!hospitalId) return;
+    const fetchDoctors = async () => {
+      try {
+        const res = await api.get(`/receptionists/doctors/${hospitalId}`);
+        setDoctors(res.data.doctors || []);
+      } catch (error) {
+        console.error("Failed to fetch doctor data:", error);
+      }
+    };
+    fetchDoctors();
+  }, [hospitalId]);
+
   const handleCompleteAppointment = (appointmentId) => {
-    router.push(`/billing?appointmentId=${appointmentId}`);
+    router.push(`/receptionist/billing?appointmentId=${appointmentId}`);
   };
+
   const handleScheduleMeeting = async (e) => {
     e.preventDefault();
-
-    if (
-      !formData.patientId ||
-      !formData.reason ||
-      !formData.department ||
-      !formData.doctor ||
-      !formData.date ||
-      !formData.startTime
-    ) {
-      alert("Please fill all fields");
+    
+    if (!formData.patientId || !formData.patientName || !formData.reason || !formData.department || 
+        !formData.doctor || !formData.date || !formData.startTime) {
+      alert("Please fill all fields and select a valid patient");
       return;
     }
 
-    const doctorId = doctors.find((d) => d.name === formData.doctor)?._id;
+    const doctorObj = doctors.find(
+      (d) => d.name === formData.doctor || d._id === formData.doctor || 
+            d.id === formData.doctor || d.doctor_id === formData.doctor
+    );
+    const doctorId = doctorObj?._id || doctorObj?.id || doctorObj?.doctor_id;
+
     if (!doctorId) {
       alert("Could not find doctor ID.");
       return;
     }
 
-    const selectedPatient = patients.find((p) => p._id === formData.patientId);
-    if (!selectedPatient) {
-      alert("Please select a valid patient from the list.");
-      return;
-    }
+    const calculateEndTime = (startTime, durationMinutes = 30) => {
+      const [hours, minutes] = startTime.split(':').map(Number);
+      const totalMinutes = hours * 60 + minutes + durationMinutes;
+      const endHours = Math.floor(totalMinutes / 60);
+      const endMinutes = totalMinutes % 60;
+      return `${String(endHours).padStart(2, '0')}:${String(endMinutes).padStart(2, '0')}`;
+    };
+
+    const endTime = calculateEndTime(formData.startTime, 30);
 
     const appointmentData = {
       hospitalId,
       doctorId,
-      patientId: selectedPatient._id,
-      patientName:
-        selectedPatient.name ||
-        `${selectedPatient.firstName || ""} ${
-          selectedPatient.lastName || ""
-        }`.trim(),
+      patientId: formData.patientId,
+      patientName: formData.patientName,
       reason: formData.reason,
-      department: formData.department, // ✅ Add department to the payload
+      department: formData.department,
       date: formData.date,
-      slotStart: formData.startTime, // Backend expects slotStart
+      slot: {
+        start: formData.startTime,
+        end: endTime
+      },
+      slotDuration: 30,
       sessionType: formData.sessionType,
-      appointmentType:
-        formData.appointmentType === "In-person" ? "manual" : "virtual",
+      appointmentType: formData.appointmentType === "In-person" ? "manual" : "virtual",
     };
 
     try {
-      const response = await api.post("/appointments/book", appointmentData);
+      const response = await api.post("/api/appointments/book", appointmentData);
       const newMeeting = response.data;
 
       setAllMeetings((prev) => [
@@ -248,6 +362,9 @@ export default function AppointmentsPage() {
           ...newMeeting,
           id: newMeeting._id,
           patientName: newMeeting.patientName,
+          rawDate: newMeeting.date,
+          startMs: new Date(`${newMeeting.date}T${newMeeting.slotStart}`).getTime(),
+          endMs: new Date(`${newMeeting.date}T${newMeeting.slotEnd}`).getTime(),
           date: new Date(newMeeting.date)
             .toLocaleDateString("en-GB", {
               day: "2-digit",
@@ -255,26 +372,25 @@ export default function AppointmentsPage() {
               year: "numeric",
             })
             .replace(/\//g, "-"),
-          slotStart: new Date(
-            `1970-01-01T${newMeeting.slotStart}`
-          ).toLocaleTimeString("en-US", {
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: true,
-          }),
-          slotEnd: new Date(
-            `1970-01-01T${newMeeting.slotEnd}`
-          ).toLocaleTimeString("en-US", {
-            hour: "2-digit",
-            minute: "2-digit",
-            hour12: true,
-          }),
+          slotStart: new Date(`1970-01-01T${newMeeting.slotStart}`)
+            .toLocaleTimeString("en-US", {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: true,
+            }),
+          slotEnd: new Date(`1970-01-01T${newMeeting.slotEnd}`)
+            .toLocaleTimeString("en-US", {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: true,
+            }),
         },
         ...prev,
       ]);
 
       setFormData({
         patientId: "",
+        patientName: "",
         reason: "",
         department: "",
         doctor: "",
@@ -298,27 +414,15 @@ export default function AppointmentsPage() {
 
   const today = new Date().toISOString().split("T")[0];
   const nowMs = Date.now();
-  const startOfToday = new Date();
-  startOfToday.setHours(0, 0, 0, 0);
-  const startOfTodayMs = startOfToday.getTime();
-  const endOfToday = new Date();
-  endOfToday.setHours(23, 59, 59, 999);
-  const endOfTodayMs = endOfToday.getTime();
 
-  // Scheduled: future OR later today (start time >= now)
   const scheduledMeetingsToShow = allMeetings
     .filter((m) => m.startMs && m.startMs >= nowMs && m.status !== "Cancelled")
     .sort((a, b) => a.startMs - b.startMs);
 
-  // Recent: appointments that are done (ended before now)
   const recentMeetingsToShow = allMeetings
     .filter((m) => m.endMs && m.endMs < nowMs && m.status !== "Cancelled")
     .sort((a, b) => b.endMs - a.endMs);
 
-  const meetingsToShow =
-    tab === "scheduled" ? scheduledMeetingsToShow : recentMeetingsToShow;
-
-  // Pagination slices
   const totalScheduledPages = Math.max(
     1,
     Math.ceil(scheduledMeetingsToShow.length / pageSize)
@@ -343,15 +447,11 @@ export default function AppointmentsPage() {
 
   const openReschedule = async (appt) => {
     const isoDate =
-      appt.rawDate || appt.date?.split("-").reverse().join("-") || today; // reschedule same date only
+      appt.rawDate || appt.date?.split("-").reverse().join("-") || today;
     try {
-      // fetch available slots for this doctor and date
-      const response = await api.get(`/patient-appointments/available-slots`, {
-        params: {
-          doctorId: appt.doctorId || appt.doctor_id || appt.doctor?._id,
-          date: isoDate,
-        },
-      });
+      const response = await api.get(
+        `/api/appointments/availability/${appt.doctorId || appt.doctor_id || appt.doctor?._id}/${isoDate}`
+      );
       const raw = Array.isArray(response.data)
         ? response.data
         : response.data?.slots || [];
@@ -360,7 +460,11 @@ export default function AppointmentsPage() {
         return Number(hh) * 60 + Number(mm);
       };
       const slots = (raw || [])
-        .filter((s) => s && s.slotStart)
+        .filter((s) => s && (s.start || s.slotStart))
+        .map((s) => ({
+          slotStart: s.start || s.slotStart,
+          slotEnd: s.end || s.slotEnd
+        }))
         .sort((a, b) => toMinutes(a.slotStart) - toMinutes(b.slotStart))
         .filter((s, i, arr) => i === 0 || s.slotStart !== arr[i - 1].slotStart);
       setResModal({ open: true, appt, date: isoDate, slot: "", slots });
@@ -372,11 +476,11 @@ export default function AppointmentsPage() {
   const handleCancel = async (appt) => {
     if (!confirm("Cancel this appointment?")) return;
     try {
-      await api.patch(
-        `/patient-appointments/${appt.id || appt.appointmentId}/cancel`
+      await api.put(
+        `/api/appointments/${appt.id || appt.appointmentId}/cancel`
       );
       await refreshAppointments();
-      // If current form has same doctor/date selected, refresh slots as well
+      
       if (formData.date) {
         try {
           const doctorMatch = doctors.find((d) => d.name === formData.doctor);
@@ -384,10 +488,7 @@ export default function AppointmentsPage() {
             doctorMatch?._id || doctorMatch?.id || doctorMatch?.doctorId;
           if (doctorId) {
             const response = await api.get(
-              `/patient-appointments/available-slots`,
-              {
-                params: { doctorId, date: formData.date },
-              }
+              `/api/appointments/availability/${doctorId}/${formData.date}`
             );
             const slots = Array.isArray(response.data)
               ? response.data
@@ -397,7 +498,11 @@ export default function AppointmentsPage() {
               return Number(hh) * 60 + Number(mm);
             };
             const sorted = (slots || [])
-              .filter((s) => s && s.slotStart)
+              .filter((s) => s && (s.start || s.slotStart))
+              .map((s) => ({
+                slotStart: s.start || s.slotStart,
+                slotEnd: s.end || s.slotEnd
+              }))
               .sort((a, b) => toMinutes(a.slotStart) - toMinutes(b.slotStart));
             setAvailableSlots(sorted);
           }
@@ -412,7 +517,7 @@ export default function AppointmentsPage() {
   const refreshAppointments = async () => {
     try {
       const appointmentsRes = await api.get(
-        `/appointments/hospital/${hospitalId}`
+        `/api/appointments/hospital/${hospitalId}`
       );
       const formattedAppointments = appointmentsRes.data.map((apt) => {
         const startIso = `${apt.date}T${apt.slotStart}`;
@@ -421,7 +526,7 @@ export default function AppointmentsPage() {
           ...apt,
           id: apt._id || apt.appointmentId || apt.id,
           rawDate: apt.date,
-          patientId: apt.patientId, // Ensure patientId is carried over
+          patientId: apt.patientId,
           startMs: new Date(startIso).getTime(),
           endMs: new Date(endIso).getTime(),
           date: new Date(apt.date)
@@ -451,12 +556,11 @@ export default function AppointmentsPage() {
       return;
     }
     try {
-      await api.patch(
-        `/patient-appointments/${
+      await api.put(
+        `/api/appointments/${
           resModal.appt.id || resModal.appt.appointmentId
         }/reschedule`,
         {
-          // date sent for validation, backend enforces same date
           date: resModal.date,
           newSlotStart: resModal.slot,
         }
@@ -469,554 +573,574 @@ export default function AppointmentsPage() {
     }
   };
 
-  // ✅ View Prescription Function
   const handleViewPrescription = async (appointment) => {
     try {
-      setSelectedAppointment(appointment);
-      // Note: The original snippet used axios.get, using api.get for consistency.
-      // The endpoint is based on patientRecordController's getRecordByAppointment
-      const res = await api.get(
-        `/patient-records/${appointment.patientId}/appointment/${appointment._id}`
-      );
-      setPrescription(res.data.record);
+      const res = await api.get(`patient-records/${appointment.patientId}/appointment/${appointment.id}`);
+      setPrescription(res.data.record ? [res.data.record] : []);
       setShowPrescription(true);
-      setError(""); // Clear previous errors
+      setError('');
     } catch (err) {
-      setError("No prescription found for this appointment.");
+      setPrescription([]);
       setShowPrescription(false);
+      setError('No prescription found for this appointment.');
     }
-  };
+  }
 
   return (
-    <div className="flex h-screen bg-gray-100">
+    <div className="flex h-screen bg-gray-50">
       <Sidebar open={sidebarOpen} setOpen={setSidebarOpen} />
       <main className="flex-1 p-6 overflow-y-auto">
         <div className="max-w-7xl mx-auto">
-          <h1 className="text-2xl md:text-3xl font-bold text-gray-800 mb-6">
-            Appointments
-          </h1>
-
-          {/* Main toggle: Book vs View */}
-          <div className="flex border-b mb-6">
-            <button
-              className={`py-3 px-4 font-medium text-sm relative ${
-                mode === "book"
-                  ? "text-blue-600"
-                  : "text-gray-500 hover:text-gray-700"
-              }`}
-              onClick={() => {
-                setMode("book");
-                resetPagination();
-              }}
-            >
-              Book Appointment
-              {mode === "book" && (
-                <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600"></div>
-              )}
-            </button>
-            <button
-              className={`py-3 px-4 font-medium text-sm relative ${
-                mode === "view"
-                  ? "text-blue-600"
-                  : "text-gray-500 hover:text-gray-700"
-              }`}
-              onClick={() => {
-                setMode("view");
-                resetPagination();
-              }}
-            >
-              View Appointments
-              {mode === "view" && (
-                <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600"></div>
-              )}
-            </button>
+          <div className="flex items-center justify-between mb-8">
+            <div>
+              <h1 className="text-2xl md:text-3xl font-bold text-gray-900">
+                Appointments
+              </h1>
+              <p className="text-gray-600 mt-1">
+                Manage and schedule patient appointments
+              </p>
+            </div>
           </div>
 
-          {mode === "book" && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Schedule Form Card */}
-              <div className="bg-white shadow-lg rounded-xl p-6">
-                <h2 className="text-xl font-semibold mb-6 text-gray-800 flex items-center">
-                  Schedule Appointment
-                </h2>
-                <form className="space-y-5" onSubmit={handleScheduleMeeting}>
-                  {/* Patient Name */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Patient Name
-                    </label>
-                    <select
-                      name="patientId"
-                      value={formData.patientId}
-                      onChange={handleInputChange}
-                      className="w-full border border-gray-300 rounded-md px-3 py-2 text-black "
-                      required
-                    >
-                      <option value="">Select a patient</option>
-                      {patients.map((patient) => (
-                        <option key={patient._id} value={patient._id}>
-                          {patient.name ||
-                            `${patient.firstName || ""} ${
-                              patient.lastName || ""
-                            }`.trim()}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Reason */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Reason / Complaint
-                    </label>
-                    <input
-                      type="text"
-                      name="reason"
-                      value={formData.reason}
-                      onChange={handleInputChange}
-                      placeholder="Reason for visit"
-                      className="w-full border border-gray-300 rounded-md px-3 py-2 text-black placeholder-gray-500 focus:outline-none"
-                      required
-                    />
-                  </div>
-
-                  {/* Department */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Department
-                    </label>
-                    <select
-                      name="department"
-                      value={formData.department}
-                      onChange={handleInputChange}
-                      className="w-full border border-gray-300 rounded-md px-3 py-2 text-black"
-                      required
-                    >
-                      <option value="">Select Department</option>
-                      {departments.map((deptName) => (
-                        <option key={deptName} value={deptName}>
-                          {deptName}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Doctor */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Doctor
-                    </label>
-                    <select
-                      name="doctor"
-                      value={formData.doctor}
-                      onChange={handleInputChange}
-                      className="w-full border border-gray-300 rounded-lg px-4 py-3 text-black"
-                      disabled={!formData.department}
-                      required
-                    >
-                      <option value="">Select Doctor</option>
-                      {doctors.map((doc) => (
-                        <option key={doc._id} value={doc.name}>
-                          {doc.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Date */}
-                  <div>
-                    <label className="block text-sm font-medium  mb-1 text-black">
-                      Date
-                    </label>
-                    <input
-                      type="date"
-                      name="date"
-                      value={formData.date}
-                      onChange={handleInputChange}
-                      min={today}
-                      className="w-full border border-gray-300 placeholder-gray-500 rounded-lg px-4 py-3 text-black "
-                      disabled={!formData.doctor}
-                      required
-                    />
-                  </div>
-
-                  {/* Start Time */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Start Time
-                    </label>
-                    <select
-                      name="startTime"
-                      value={formData.startTime}
-                      onChange={handleInputChange}
-                      className="w-full border border-gray-300 rounded-lg px-4 py-3 text-black"
-                      disabled={!formData.date || availableSlots.length === 0}
-                      required
-                    >
-                      <option value="">Select an available time</option>
-                      {availableSlots.length > 0 ? (
-                        availableSlots.map((slot) => (
-                          <option key={slot.slotStart} value={slot.slotStart}>
-                            {new Date(
-                              `1970-01-01T${slot.slotStart}`
-                            ).toLocaleTimeString("en-US", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                              hour12: true,
-                            })}
-                          </option>
-                        ))
-                      ) : (
-                        <option value="" disabled>
-                          {formData.date
-                            ? "No slots available"
-                            : "Select a date and doctor first"}
-                        </option>
-                      )}
-                    </select>
-                  </div>
-
-                  {/* Session Type */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Session Type
-                    </label>
-                    <select
-                      name="sessionType"
-                      value={formData.sessionType}
-                      onChange={handleInputChange}
-                      className="w-full border border-gray-300 rounded-lg px-4 py-3 text-black"
-                      required
-                    >
-                      <option value="checkup">Checkup</option>
-                      <option value="followup">Followup</option>
-                      <option value="therapy">Therapy</option>
-                      <option value="consultation">Consultation</option>
-                    </select>
-                  </div>
-
-                  {/* Appointment Type */}
-                  <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-1">
-                      Appointment Type
-                    </label>
-                    <select
-                      name="appointmentType"
-                      value={formData.appointmentType}
-                      onChange={handleInputChange}
-                      className="w-full border border-gray-300 rounded-lg px-4 py-3 text-black"
-                      required
-                    >
-                      <option value="In-person">In-person</option>
-                      <option value="virtual">Virtual</option>
-                    </select>
-                  </div>
-
-                  <div className="flex gap-3 pt-2">
-                    <button
-                      type="submit"
-                      className="bg-blue-600 text-white px-5 py-3 rounded-lg shadow hover:bg-blue-700 transition flex-1 flex items-center justify-center"
-                    >
-                      Schedule
-                    </button>
-                  </div>
-                </form>
-              </div>
-
-              {/* In Book mode show only 5 scheduled cards */}
-              <div className="bg-white shadow-lg rounded-xl p-6 flex flex-col">
-                <div className="mb-4">
-                  <h3 className="text-lg font-semibold text-gray-800">
-                    Scheduled (next)
-                  </h3>
-                  <p className="text-xs text-gray-500">
-                    Showing next 5 appointments
-                  </p>
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden mb-8">
+            <div className="flex border-b border-gray-100">
+              <button
+                className={`flex-1 py-4 px-6 font-medium text-sm transition-all duration-200 ${
+                  mode === "book"
+                    ? "text-blue-600 bg-blue-50 border-b-2 border-blue-600"
+                    : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                }`}
+                onClick={() => {
+                  setMode("book");
+                  resetPagination();
+                }}
+              >
+                <div className="flex items-center justify-center space-x-2">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                  </svg>
+                  <span>Book Appointment</span>
                 </div>
-                <div className="flex-1 overflow-hidden">
-                  <div className="h-full overflow-y-auto pr-2 custom-scrollbar">
-                    <div className="space-y-3">
+              </button>
+              <button
+                className={`flex-1 py-4 px-6 font-medium text-sm transition-all duration-200 ${
+                  mode === "view"
+                    ? "text-blue-600 bg-blue-50 border-b-2 border-blue-600"
+                    : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                }`}
+                onClick={() => {
+                  setMode("view");
+                  resetPagination();
+                }}
+              >
+                <div className="flex items-center justify-center space-x-2">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                  </svg>
+                  <span>View Appointments</span>
+                </div>
+              </button>
+            </div>
+
+            <div className="p-6">
+              {mode === "book" && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+                  <div className="bg-white rounded-xl p-6">
+                    <h2 className="text-xl font-semibold mb-6 text-gray-900 flex items-center space-x-2">
+                      <svg className="w-5 h-5 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6v6m0 0v6m0-6h6m-6 0H6" />
+                      </svg>
+                      <span>Schedule New Appointment</span>
+                    </h2>
+                    <form className="space-y-5" onSubmit={handleScheduleMeeting}>
+                      <div className="relative" ref={suggestionRef}>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Patient Name
+                        </label>
+                        <input
+                          type="text"
+                          name="patientName"
+                          value={formData.patientName}
+                          onChange={handlePatientNameChange}
+                          onFocus={() => {
+                            if (formData.patientName.trim().length > 0) {
+                              setShowSuggestions(true);
+                            }
+                          }}
+                          placeholder="Type patient name"
+                          className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                          required
+                          autoComplete="off"
+                        />
+                        {showSuggestions && filteredPatients.length > 0 && (
+                          <div className="absolute z-10 w-full mt-1 bg-white border border-gray-200 rounded-lg shadow-lg max-h-48 overflow-y-auto">
+                            {filteredPatients.map((patient) => (
+                              <div
+                                key={patient._id || patient.id}
+                                onClick={() => handleSelectPatient(patient)}
+                                className="px-4 py-3 hover:bg-blue-50 cursor-pointer text-gray-900 border-b border-gray-100 last:border-b-0 transition-colors duration-150"
+                              >
+                                {patient.name ||
+                                  `${patient.firstName || ""} ${
+                                    patient.lastName || ""
+                                  }`.trim()}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Reason / Complaint
+                        </label>
+                        <input
+                          type="text"
+                          name="reason"
+                          value={formData.reason}
+                          onChange={handleInputChange}
+                          placeholder="Reason for visit"
+                          className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Department
+                        </label>
+                        <select
+                          name="department"
+                          value={formData.department}
+                          onChange={handleInputChange}
+                          className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                          required
+                        >
+                          <option value="">Select Department</option>
+                          {Array.isArray(departments) && departments.map((deptName) => (
+                            <option key={deptName} value={deptName}>{deptName}</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Doctor
+                        </label>
+                        <select
+                          name="doctor"
+                          value={formData.doctor}
+                          onChange={handleInputChange}
+                          className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                          disabled={!formData.department}
+                          required
+                        >
+                          <option value="">Select Doctor</option>
+                          {doctors.map((doc) => (
+                            <option key={doc._id} value={doc.name}>
+                              {doc.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Date
+                        </label>
+                        <input
+                          type="date"
+                          name="date"
+                          value={formData.date}
+                          onChange={handleInputChange}
+                          min={today}
+                          className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                          disabled={!formData.doctor}
+                          required
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Start Time
+                        </label>
+                        <select
+                          name="startTime"
+                          value={formData.startTime}
+                          onChange={handleInputChange}
+                          className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                          disabled={!formData.date || availableSlots.length === 0}
+                          required
+                        >
+                          <option value="">Select an available time</option>
+                          {availableSlots.length > 0 ? (
+                            availableSlots.map((slot) => (
+                              <option key={slot.slotStart} value={slot.slotStart}>
+                                {new Date(
+                                  `1970-01-01T${slot.slotStart}`
+                                ).toLocaleTimeString("en-US", {
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                  hour12: true,
+                                })}
+                              </option>
+                            ))
+                          ) : (
+                            <option value="" disabled>
+                              {formData.date
+                                ? "No slots available"
+                                : "Select a date and doctor first"}
+                            </option>
+                          )}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-2">
+                            Session Type
+                          </label>
+                          <select
+                            name="sessionType"
+                            value={formData.sessionType}
+                            onChange={handleInputChange}
+                            className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                            required
+                          >
+                            <option value="checkup">Checkup</option>
+                            <option value="followup">Followup</option>
+                            <option value="therapy">Therapy</option>
+                            <option value="consultation">Consultation</option>
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-2">
+                            Appointment Type
+                          </label>
+                          <select
+                            name="appointmentType"
+                            value={formData.appointmentType}
+                            onChange={handleInputChange}
+                            className="w-full border border-gray-300 rounded-lg px-4 py-3 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent transition-all duration-200"
+                            required
+                          >
+                            <option value="In-person">In-person</option>
+                            <option value="virtual">Virtual</option>
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="pt-4">
+                        <button
+                          type="submit"
+                          className="w-full bg-blue-600 text-white px-6 py-3 rounded-lg shadow-sm hover:bg-blue-700 transition-all duration-200 flex items-center justify-center space-x-2 font-medium"
+                        >
+                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
+                          </svg>
+                          <span>Schedule Appointment</span>
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <div className="bg-white rounded-xl p-6">
+                    <div className="mb-6">
+                      <h3 className="text-lg font-semibold text-gray-900 flex items-center space-x-2">
+                        <svg className="w-5 h-5 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                        </svg>
+                        <span>Upcoming Appointments</span>
+                      </h3>
+                      <p className="text-sm text-gray-500 mt-1">
+                        Next 5 scheduled appointments
+                      </p>
+                    </div>
+                    <div className="space-y-4">
                       {scheduledMeetingsToShow.slice(0, 5).length > 0 ? (
                         scheduledMeetingsToShow.slice(0, 5).map((m) => (
                           <div
                             key={m.id}
-                            className="relative border border-gray-200 rounded-xl p-4 bg-white hover:shadow-md transition-shadow"
+                            className="border border-gray-200 rounded-xl p-4 bg-white hover:shadow-md transition-all duration-200 group"
                           >
-                            <div className="flex items-start">
-                              <div className="p-1.5 rounded-md bg-blue-100">
-                                <svg
-                                  xmlns="http://www.w3.org/2000/svg"
-                                  className="h-4 w-4 text-blue-600"
-                                  fill="none"
-                                  viewBox="0 0 24 24"
-                                  stroke="currentColor"
-                                >
-                                  <path
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                    strokeWidth={2}
-                                    d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-                                  />
+                            <div className="flex items-start space-x-3">
+                              <div className="p-2 rounded-lg bg-blue-100 group-hover:bg-blue-200 transition-colors duration-200">
+                                <svg className="w-4 h-4 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
                                 </svg>
                               </div>
-                              <div className="ml-3 flex-1">
-                                <h3 className="text-lg font-semibold text-gray-800">
+                              <div className="flex-1 min-w-0">
+                                <h3 className="text-base font-semibold text-gray-900 truncate">
                                   {m.reason}
                                 </h3>
-                                <p className="text-sm text-gray-600">
+                                <p className="text-sm text-gray-600 mt-1">
                                   {m.patientName}
                                 </p>
                                 <p className="text-sm text-gray-500">
-                                  {m.date} at {m.slotStart} - {m.slotEnd}
+                                  Dr. {findDoctorName(m.doctorId || m.doctorid || m.doctor)} • {m.date} at {m.slotStart}
                                 </p>
                               </div>
                             </div>
                           </div>
                         ))
                       ) : (
-                        <p className="text-center text-gray-500">
-                          No meetings to display
-                        </p>
+                        <div className="text-center py-8">
+                          <svg className="w-12 h-12 text-gray-300 mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z" />
+                          </svg>
+                          <p className="text-gray-500">No upcoming appointments</p>
+                        </div>
                       )}
                     </div>
                   </div>
                 </div>
-              </div>
-            </div>
-          )}
+              )}
 
-          {mode === "view" && (
-            <div className="bg-white shadow-lg rounded-xl p-6 flex flex-col">
-              {/* Secondary toggle */}
-              <div className="flex border-b mb-4">
-                <button
-                  className={`py-3 px-4 font-medium text-sm relative ${
-                    viewTab === "scheduled"
-                      ? "text-blue-600"
-                      : "text-gray-500 hover:text-gray-700"
-                  }`}
-                  onClick={() => {
-                    setViewTab("scheduled");
-                    setCurrentPageScheduled(1);
-                  }}
-                >
-                  Scheduled Appointments
-                  {viewTab === "scheduled" && (
-                    <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600"></div>
-                  )}
-                </button>
-                <button
-                  className={`py-3 px-4 font-medium text-sm relative ${
-                    viewTab === "recent"
-                      ? "text-blue-600"
-                      : "text-gray-500 hover:text-gray-700"
-                  }`}
-                  onClick={() => {
-                    setViewTab("recent");
-                    setCurrentPageRecent(1);
-                  }}
-                >
-                  Recent Appointments
-                  {viewTab === "recent" && (
-                    <div className="absolute bottom-0 left-0 w-full h-0.5 bg-blue-600"></div>
-                  )}
-                </button>
-              </div>
+              {mode === "view" && (
+                <div className="space-y-6">
+                  <div className="flex space-x-1 bg-gray-100 p-1 rounded-lg">
+                    <button
+                      className={`flex-1 py-2.5 px-4 text-sm font-medium rounded-md transition-all duration-200 ${
+                        viewTab === "scheduled"
+                          ? "bg-white text-blue-600 shadow-sm"
+                          : "text-gray-600 hover:text-gray-800"
+                      }`}
+                      onClick={() => {
+                        setViewTab("scheduled");
+                        setCurrentPageScheduled(1);
+                      }}
+                    >
+                      Scheduled Appointments
+                    </button>
+                    <button
+                      className={`flex-1 py-2.5 px-4 text-sm font-medium rounded-md transition-all duration-200 ${
+                        viewTab === "recent"
+                          ? "bg-white text-blue-600 shadow-sm"
+                          : "text-gray-600 hover:text-gray-800"
+                      }`}
+                      onClick={() => {
+                        setViewTab("recent");
+                        setCurrentPageRecent(1);
+                      }}
+                    >
+                      Recent Appointments
+                    </button>
+                  </div>
 
-              {/* Lists with pagination */}
-              <div className="flex-1 overflow-hidden">
-                <div className="h-full overflow-y-auto pr-2 custom-scrollbar">
-                  <div className="space-y-3">
-                    {(viewTab === "scheduled" ? pagedScheduled : pagedRecent)
-                      .length > 0 ? (
-                      (viewTab === "scheduled"
-                        ? pagedScheduled
-                        : pagedRecent
-                      ).map((m) => (
-                        <div
-                          key={m.id}
-                          className="relative border border-gray-200 rounded-xl p-4 bg-white hover:shadow-md transition-shadow"
-                        >
-                          <div className="flex items-start">
-                            <div
-                              className={`p-1.5 rounded-md ${
-                                viewTab === "scheduled"
-                                  ? "bg-blue-100"
-                                  : "bg-green-100"
-                              }`}
-                            >
-                              <svg
-                                xmlns="http://www.w3.org/2000/svg"
-                                className={`h-4 w-4 ${
-                                  viewTab === "scheduled"
-                                    ? "text-blue-600"
-                                    : "text-green-600"
-                                }`}
-                                fill="none"
-                                viewBox="0 0 24 24"
-                                stroke="currentColor"
+                  {/* Modern Table Design */}
+                  <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                    <div className="overflow-x-auto">
+                      <table className="w-full">
+                        <thead>
+                          <tr className="bg-gray-50 border-b border-gray-200">
+                            <th className="py-4 px-6 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                              Patient
+                            </th>
+                            <th className="py-4 px-6 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                              Reason
+                            </th>
+                            <th className="py-4 px-6 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                              Doctor
+                            </th>
+                            <th className="py-4 px-6 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                              Date & Time
+                            </th>
+                            <th className="py-4 px-6 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                              Status
+                            </th>
+                            <th className="py-4 px-6 text-left text-xs font-semibold text-gray-600 uppercase tracking-wider">
+                              Actions
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-200">
+                          {(viewTab === "scheduled" ? pagedScheduled : pagedRecent)
+                            .length > 0 ? (
+                            (viewTab === "scheduled"
+                              ? pagedScheduled
+                              : pagedRecent
+                            ).map((m) => (
+                              <tr 
+                                key={m.id} 
+                                className="hover:bg-gray-50 transition-colors duration-150 group"
                               >
-                                <path
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                  strokeWidth={2}
-                                  d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"
-                                />
-                              </svg>
-                            </div>
-                            <div className="ml-3 flex-1">
-                              <h3 className="text-lg font-semibold text-gray-800">
-                                {m.reason}
-                              </h3>
-                              <p className="text-sm text-gray-600">
-                                {m.patientName}
-                              </p>
-                              <p className="text-sm text-gray-500">
-                                {m.date} at {m.slotStart} - {m.slotEnd}
-                              </p>
-                            </div>
-                            {viewTab === "scheduled" && (
-                              <div className="relative">
-                                <button
-                                  className="px-2 py-1 text-gray-600 hover:text-gray-800"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setMenuOpenId(
-                                      menuOpenId === m.id ? null : m.id
-                                    );
-                                  }}
-                                >
-                                  ⋮
-                                </button>
-                                {menuOpenId === m.id && (
-                                  <div className="absolute right-0 mt-1 w-36 bg-white border rounded shadow z-10">
-                                    <button
-                                      className="block w-full text-left px-3 py-2 text-sm hover:bg-gray-100 disabled:opacity-50"
-                                      disabled={!(m.startMs >= Date.now())}
-                                      onClick={() => {
-                                        setMenuOpenId(null);
-                                        openReschedule(m);
-                                      }}
-                                    >
-                                      Reschedule
-                                    </button>
-                                    <button
-                                      className="block w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-gray-100 disabled:opacity-50"
-                                      disabled={!(m.startMs >= Date.now())}
-                                      onClick={() => {
-                                        setMenuOpenId(null);
-                                        handleCancel(m);
-                                      }}
-                                    >
-                                      Cancel
-                                    </button>
+                                <td className="py-4 px-6">
+                                  <div className="flex items-center space-x-3">
+                                    <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center">
+                                      <span className="text-sm font-medium text-blue-600">
+                                        {m.patientName.charAt(0).toUpperCase()}
+                                      </span>
+                                    </div>
+                                    <div>
+                                      <p className="text-sm font-medium text-gray-900">
+                                        {m.patientName}
+                                      </p>
+                                    </div>
                                   </div>
-                                )}
-                              </div>
-                            )}
-                            {viewTab === "recent" && (
-                              <div className="relative flex flex-col gap-2 sm:flex-row sm:gap-3">
-                                {/* ✅ Complete Appointment button */}
-                                <button
-                                  onClick={() =>
-                                    handleCompleteAppointment(m._id)
-                                  }
-                                  disabled={m.is_completed} // 👈 disable when appointment is already completed
-                                  className={`px-3 py-1 rounded-md transition ${
-                                    m.is_completed
-                                      ? "bg-gray-400 text-gray-700 cursor-not-allowed"
-                                      : "bg-green-500 text-white hover:bg-green-600"
-                                  }`}
-                                >
-                                  {m.is_completed
-                                    ? "Appointment Completed"
-                                    : "Complete Appointment"}
-                                </button>
-
-                                {/* ✅ Prescription button (only if available) */}
-                                {m.is_prescription && (
-                                  <button
-                                    onClick={() => handleViewPrescription(m)}
-                                    className="px-3 py-1 bg-blue-500 text-white rounded-md hover:bg-blue-600 transition"
+                                </td>
+                                <td className="py-4 px-6">
+                                  <p className="text-sm text-gray-900 max-w-xs truncate">
+                                    {m.reason}
+                                  </p>
+                                </td>
+                                <td className="py-4 px-6">
+                                  <p className="text-sm text-gray-600">
+                                    Dr. {findDoctorName(m.doctorId || m.doctorid || m.doctor)}
+                                  </p>
+                                </td>
+                                <td className="py-4 px-6">
+                                  <div className="text-sm text-gray-900 space-y-1">
+                                    <p className="font-medium">{m.date}</p>
+                                    <p className="text-gray-500">
+                                      {m.slotStart} - {m.slotEnd}
+                                    </p>
+                                  </div>
+                                </td>
+                                <td className="py-4 px-6">
+                                  <span
+                                    className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-medium ${
+                                      viewTab === "scheduled"
+                                        ? "bg-blue-100 text-blue-800"
+                                        : "bg-green-100 text-green-800"
+                                    }`}
                                   >
-                                    Prescription
-                                  </button>
-                                )}
-                              </div>
-                            )}
-                          </div>
+                                    {viewTab === "scheduled" ? (
+                                      <>
+                                        <span className="w-1.5 h-1.5 bg-blue-600 rounded-full mr-2"></span>
+                                        Scheduled
+                                      </>
+                                    ) : (
+                                      <>
+                                        <span className="w-1.5 h-1.5 bg-green-600 rounded-full mr-2"></span>
+                                        Completed
+                                      </>
+                                    )}
+                                  </span>
+                                </td>
+                                <td className="py-4 px-6">
+                                  <div className="flex items-center space-x-2">
+                                    {viewTab === "scheduled" && (
+                                      <>
+                                        <button
+                                          onClick={() => openReschedule(m)}
+                                          disabled={!(m.startMs >= Date.now())}
+                                          className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-blue-600 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                          Reschedule
+                                        </button>
+                                        <button
+                                          onClick={() => handleCancel(m)}
+                                          disabled={!(m.startMs >= Date.now())}
+                                          className="inline-flex items-center px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 rounded-lg hover:bg-red-100 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                                        >
+                                          Cancel
+                                        </button>
+                                      </>
+                                    )}
+                                    {viewTab === "recent" && (
+                                      <div className="flex items-center space-x-2">
+                                        <button
+                                          onClick={() =>
+                                            handleCompleteAppointment(m._id || m.id)
+                                          }
+                                          disabled={m.is_completed}
+                                          className={`inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg transition-colors duration-200 ${
+                                            m.is_completed
+                                              ? "text-gray-400 bg-gray-100 cursor-not-allowed"
+                                              : "text-green-600 bg-green-50 hover:bg-green-100"
+                                          }`}
+                                        >
+                                          {m.is_completed ? "Completed" : "Complete"}
+                                        </button>
+                                        {m.is_prescription && (
+                                          <button onClick={() => handleViewPrescription(m)}>Prescription</button>
+                                        )}
+
+                                      </div>
+                                    )}
+                                  </div>
+                                </td>
+                              </tr>
+                            ))
+                          ) : (
+                            <tr>
+                              <td
+                                colSpan="6"
+                                className="py-12 text-center"
+                              >
+                                <div className="flex flex-col items-center justify-center space-y-3">
+                                  <svg className="w-12 h-12 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                                  </svg>
+                                  <p className="text-gray-500 text-sm">
+                                    No {viewTab === "scheduled" ? "scheduled" : "recent"} appointments found
+                                  </p>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Pagination */}
+                    <div className="bg-white px-6 py-4 border-t border-gray-200">
+                      <div className="flex items-center justify-between">
+                        <div className="text-sm text-gray-700">
+                          Showing {((viewTab === "scheduled" ? currentPageScheduled : currentPageRecent) - 1) * pageSize + 1} to{" "}
+                          {Math.min(
+                            (viewTab === "scheduled" ? currentPageScheduled : currentPageRecent) * pageSize,
+                            viewTab === "scheduled" ? scheduledMeetingsToShow.length : recentMeetingsToShow.length
+                          )} of{" "}
+                          {viewTab === "scheduled" ? scheduledMeetingsToShow.length : recentMeetingsToShow.length} entries
                         </div>
-                      ))
-                    ) : (
-                      <p className="text-center text-gray-500">
-                        No meetings to display
-                      </p>
-                    )}
+                        <div className="flex items-center space-x-2">
+                          <button
+                            className="px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
+                            disabled={viewTab === "scheduled" ? currentPageScheduled <= 1 : currentPageRecent <= 1}
+                            onClick={() => {
+                              if (viewTab === "scheduled") {
+                                setCurrentPageScheduled((p) => Math.max(1, p - 1));
+                              } else {
+                                setCurrentPageRecent((p) => Math.max(1, p - 1));
+                              }
+                            }}
+                          >
+                            Previous
+                          </button>
+                          <span className="px-3 py-2 text-sm text-gray-700">
+                            Page {viewTab === "scheduled" ? currentPageScheduled : currentPageRecent} of{" "}
+                            {viewTab === "scheduled" ? totalScheduledPages : totalRecentPages}
+                          </span>
+                          <button
+                            className="px-3 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200"
+                            disabled={
+                              viewTab === "scheduled" 
+                                ? currentPageScheduled >= totalScheduledPages 
+                                : currentPageRecent >= totalRecentPages
+                            }
+                            onClick={() => {
+                              if (viewTab === "scheduled") {
+                                setCurrentPageScheduled((p) => Math.min(totalScheduledPages, p + 1));
+                              } else {
+                                setCurrentPageRecent((p) => Math.min(totalRecentPages, p + 1));
+                              }
+                            }}
+                          >
+                            Next
+                          </button>
+                        </div>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
-
-              {/* Pagination controls */}
-              <div className="flex items-center justify-between mt-4">
-                {viewTab === "scheduled" ? (
-                  <>
-                    <button
-                      className="px-3 py-1 border rounded text-black disabled:opacity-50 bg-white hover:bg-gray-100"
-                      disabled={currentPageScheduled <= 1}
-                      onClick={() =>
-                        setCurrentPageScheduled((p) => Math.max(1, p - 1))
-                      }
-                    >
-                      Previous
-                    </button>
-                    <span className="text-sm text-gray-600">
-                      Page {currentPageScheduled} of {totalScheduledPages}
-                    </span>
-                    <button
-                      className="px-3 py-1 border rounded text-black disabled:opacity-50 bg-white hover:bg-gray-100"
-                      disabled={currentPageScheduled >= totalScheduledPages}
-                      onClick={() =>
-                        setCurrentPageScheduled((p) =>
-                          Math.min(totalScheduledPages, p + 1)
-                        )
-                      }
-                    >
-                      Next
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      className="px-3 py-1 border rounded disabled:opacity-50"
-                      disabled={currentPageRecent <= 1}
-                      onClick={() =>
-                        setCurrentPageRecent((p) => Math.max(1, p - 1))
-                      }
-                    >
-                      Previous
-                    </button>
-                    <span className="text-sm text-gray-600">
-                      Page {currentPageRecent} of {totalRecentPages}
-                    </span>
-                    <button
-                      className="px-3 py-1 border rounded disabled:opacity-50"
-                      disabled={currentPageRecent >= totalRecentPages}
-                      onClick={() =>
-                        setCurrentPageRecent((p) =>
-                          Math.min(totalRecentPages, p + 1)
-                        )
-                      }
-                    >
-                      Next
-                    </button>
-                  </>
-                )}
-              </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
       </main>
-      {/* Reschedule Modal */}
+
       <RescheduleModal
         state={resModal}
         onClose={() =>
@@ -1032,42 +1156,106 @@ export default function AppointmentsPage() {
         onChangeSlot={(val) => setResModal((p) => ({ ...p, slot: val }))}
       />
 
-      {/* ✅ Prescription Modal (New) */}
       {showPrescription && prescription && (
-        <div className="fixed inset-0 bg-black bg-opacity-40 flex justify-center items-center z-50">
-          <div className="bg-white rounded-2xl shadow-xl w-96 p-6">
-            <h2 className="text-xl font-semibold mb-3 text-gray-800">
-              Prescription Details
-            </h2>
-            <div className="text-sm text-gray-700 space-y-2">
-              <p>
-                <strong>Diagnosis:</strong> {prescription.diagnosis || "N/A"}
-              </p>
-              <p>
-                <strong>Notes:</strong> {prescription.notes || "N/A"}
-              </p>
+        <div className="fixed inset-0 bg-black bg-opacity-50 flex justify-center items-center z-50">
+          <div className="bg-white rounded-2xl shadow-xl w-96 max-h-[90vh] overflow-y-auto">
+            <div className="p-6 border-b border-gray-200">
+              <h2 className="text-xl font-semibold text-gray-900">
+                Prescription Details
+              </h2>
+            </div>
+            <div className="p-6 space-y-4">
+              {/* Support multiple prescriptions - one per patient */}
+              {Array.isArray(prescription) && prescription.length > 0 ? (
+                prescription.map((rec, idx) => (
+                  <div key={idx} className="mb-6">
+                    {/* Patient Info */}
+                    <div className="mb-2">
+                      <label className="block text-xs font-medium text-gray-500 mb-1">
+                        Patient
+                      </label>
+                      <div className="text-sm font-semibold text-gray-800">
+                        {
+                          rec?.patient_id?.name ||
+                          rec?.patient_id?.firstName ||
+                          (typeof rec?.patient_id === "string" ? rec.patient_id : "Unknown")
+                        }
+                        {rec?.patient_id?.email && (
+                          <span className="text-xs ml-1 text-gray-500">
+                            ({rec.patient_id.email})
+                          </span>
+                        )}
+                      </div>
+                    </div>
 
-              {prescription.prescription?.length > 0 && (
-                <div>
-                  <strong>Medicines:</strong>
-                  <ul className="list-disc ml-6 mt-1">
-                    {prescription.prescription.map((med, i) => (
-                      <li key={i}>
-                        {med.medicine_name} — {med.dosage}, {med.frequency},{" "}
-                        {med.duration}
-                      </li>
-                    ))}
-                  </ul>
-                </div>
+                    {/* Diagnosis */}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Diagnosis
+                      </label>
+                      <p className="text-sm text-gray-900 bg-gray-50 rounded-lg px-3 py-2">
+                        {rec?.diagnosis || "N/A"}
+                      </p>
+                    </div>
+                    {/* Notes */}
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">
+                        Notes
+                      </label>
+                      <p className="text-sm text-gray-900 bg-gray-50 rounded-lg px-3 py-2">
+                        {rec?.notes || "N/A"}
+                      </p>
+                    </div>
+                    {/* Medicines */}
+                    {Array.isArray(rec?.prescription) && rec.prescription.length > 0 && (
+                      <div>
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Medicines
+                        </label>
+                        <div className="space-y-2">
+                          {rec.prescription.map((med, i) => (
+                            <div key={i} className="bg-blue-50 rounded-lg p-3">
+                              <p className="text-sm font-medium text-gray-900">
+                                {med?.medicinename || med?.medicine_name || med?.name || "Medicine"}
+                              </p>
+                              <p className="text-xs text-gray-600 mt-1">
+                                {med?.dosage ? `${med.dosage} • ` : ""}
+                                {med?.frequency ? `${med.frequency} • ` : ""}
+                                {med?.duration || ""}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {/* Recommended Tests */}
+                    {Array.isArray(rec?.recommended_tests) && rec.recommended_tests.length > 0 && (
+                      <div className="mt-4">
+                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                          Recommended Tests
+                        </label>
+                        <ul className="list-disc pl-5">
+                          {rec.recommended_tests.map((test, i) => (
+                            <li key={i} className="text-sm text-gray-800">{test}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    <hr className="my-4" />
+                  </div>
+                ))
+              ) : (
+                <p>No prescription found for this appointment.</p>
               )}
             </div>
-
-            <button
-              onClick={() => setShowPrescription(false)}
-              className="mt-5 w-full bg-blue-500 text-white py-2 rounded-md hover:bg-blue-600 transition"
-            >
-              Close
-            </button>
+            <div className="p-6 border-t border-gray-200">
+              <button
+                onClick={() => setShowPrescription(false)}
+                className="w-full bg-blue-600 text-white py-2.5 rounded-lg hover:bg-blue-700 transition-colors duration-200 font-medium"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1075,39 +1263,39 @@ export default function AppointmentsPage() {
   );
 }
 
-// Reschedule Modal Component inline (simple)
-// Renders at end of file to avoid layout shifts
-export function RescheduleModal({ state, onClose, onSubmit, onChangeSlot }) {
+function RescheduleModal({ state, onClose, onSubmit, onChangeSlot }) {
   if (!state.open) return null;
   return (
     <div
-      className="fixed inset-0 bg-black/30 flex items-center justify-center z-50"
+      className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-lg p-4 w-full max-w-md"
+        className="bg-white rounded-2xl shadow-xl w-full max-w-md"
         onClick={(e) => e.stopPropagation()}
       >
-        <h3 className="text-lg font-semibold mb-3">Reschedule Appointment</h3>
-        <div className="space-y-3">
+        <div className="p-6 border-b border-gray-200">
+          <h3 className="text-lg font-semibold text-gray-900">Reschedule Appointment</h3>
+        </div>
+        <div className="p-6 space-y-4">
           <div>
-            <label className="block text-sm font-medium mb-1">Date</label>
+            <label className="block text-sm font-medium text-gray-700 mb-2">Date</label>
             <input
               type="date"
               value={state.date}
               readOnly
-              className="w-full border rounded px-3 py-2 bg-gray-50"
+              className="w-full border border-gray-300 rounded-lg px-3 py-2.5 bg-gray-50 text-gray-600"
             />
           </div>
           <div>
-            <label className="block text-sm font-medium mb-1">
+            <label className="block text-sm font-medium text-gray-700 mb-2">
               New Start Time
             </label>
             {(state.slots || []).length > 0 ? (
               <select
                 value={state.slot}
                 onChange={(e) => onChangeSlot?.(e.target.value)}
-                className="w-full border rounded px-3 py-2"
+                className="w-full border border-gray-300 rounded-lg px-3 py-2.5 text-gray-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
               >
                 <option value="">Select a time</option>
                 {(state.slots || []).map((s) => (
@@ -1117,22 +1305,25 @@ export function RescheduleModal({ state, onClose, onSubmit, onChangeSlot }) {
                 ))}
               </select>
             ) : (
-              <div className="text-sm text-gray-500">
-                No slots available for today.
+              <div className="text-sm text-gray-500 bg-gray-50 rounded-lg px-3 py-2.5">
+                No slots available for this date.
               </div>
             )}
           </div>
         </div>
-        <div className="flex justify-end gap-2 mt-4">
-          <button className="px-3 py-2 border rounded" onClick={onClose}>
-            Close
+        <div className="p-6 border-t border-gray-200 flex justify-end space-x-3">
+          <button 
+            className="px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 transition-colors duration-200"
+            onClick={onClose}
+          >
+            Cancel
           </button>
           <button
-            className="px-3 py-2 bg-blue-600 text-white rounded disabled:opacity-50"
+            className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             disabled={!state.slot}
             onClick={onSubmit}
           >
-            Save
+            Reschedule
           </button>
         </div>
       </div>

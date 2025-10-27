@@ -78,7 +78,7 @@ export default function FinalBillPage() {
 
       <div className="text-center mt-6">
         <button
-          onClick={() => router.push("/billing")}
+          onClick={() => router.push("/receptionist/billing")}
           className="bg-gray-600 hover:bg-gray-700 text-white px-5 py-2 rounded-lg"
         >
           ⬅ Back to Billing Page

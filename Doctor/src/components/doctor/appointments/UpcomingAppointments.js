@@ -1,5 +1,6 @@
 "use client";
 import React, { useContext, useState, useEffect } from "react";
+import api from "../../../utils/api";
 import { DoctorModuleContext } from "../../../app/doctor/DoctorModuleContext";
 import AppointmentDetailModal from "./AppointmentDetailModal";
 
@@ -93,26 +94,19 @@ export default function UpcomingAppointments({ appointments = [], onHandwritten 
         return;
       }
 
-      const res = await fetch(
-        `http://localhost:3000/patient-uploads/${patient_id}`,
-        { headers: { Authorization: `Bearer ${token}` } }
-      );
-
-      if (!res.ok) {
-        console.warn("Patient uploads fetch failed:", res.status);
+      const res = await api.get(`/patient-uploads/${patient_id}`);
+      if (res.status !== 200) {
+        console.warn("Patient uploads fetch failed:", res.status, res.statusText);
         setPatientDocuments([]);
         return;
       }
 
-      const data = await res.json();
-      const allFiles = (data.uploads || []).flatMap((upload) =>
-        (upload.files || []).map((file) => ({
-          url: file.file_url,
-          type: file.file_type === "pdf" ? "application/pdf" : file.file_type || "",
-          name: upload.diagnosis || "Patient Document",
-        }))
-      );
-
+      const data = res.data; // Axios puts the data directly in `res.data`
+      const allFiles = (data.uploads || []).flatMap((upload) => (upload.files || []).map((file) => ({
+        url: file.file_url,
+        type: file.file_type === "pdf" ? "application/pdf" : file.file_type || "",
+        name: upload.diagnosis || "Patient Document"
+      })));
       setPatientDocuments(allFiles);
     } catch (error) {
       console.error("Failed to fetch patient documents:", error);

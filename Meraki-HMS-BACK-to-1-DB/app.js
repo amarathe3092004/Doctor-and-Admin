@@ -19,6 +19,9 @@ const bedRoutes = require('./src/routes/bedRoutes');
 const bedAssignmentRoutes = require('./src/routes/bedAssignmentRoutes');
 const patientRecordRoutes = require('./src/routes/patientRecordRoutes');
 const patientUploadRoutes = require('./src/routes/patientUploadRoutes');
+const billingRoutes = require("./src/routes/billingRoutes");
+const paymentRoutes = require("./src/routes/paymentRoutes");
+
 //dotenv.config(); 
 
 // Initialize app
@@ -57,6 +60,9 @@ app.use("/beds", bedRoutes);
 app.use("/AssignBed", bedAssignmentRoutes);
 app.use("/patient-records", patientRecordRoutes);
 app.use("/patient-uploads", patientUploadRoutes);
+
+app.use("/api/billing", billingRoutes);
+app.use("/api/payments", paymentRoutes);
 
 // Start server
 const PORT = process.env.PORT || 5000;

@@ -7,6 +7,8 @@ const {
   updatePatientRecord,
   deletePatientRecord,
   getDoctorPrescriptions,
+  getRecordByAppointment,
+  getRecordsByPatientAndDoctor,
 } = require("../controllers/patientRecordController");
 
 const { isLoggedIn } = require("../middleware/authMiddleware");
@@ -32,5 +34,14 @@ router.put("/:id", isLoggedIn, updatePatientRecord);
 
 // ✅ Delete a record
 router.delete("/:id", isLoggedIn, deletePatientRecord);
+
+// ✅ Get all records for a specific patient with a specific doctor
+// Example: GET /api/patient-records/patient/:patientId/doctor/:doctorId
+router.get("/patient/:patientId/doctor/:doctorId", isLoggedIn, getRecordsByPatientAndDoctor);
+
+// Example: GET /api/patient-records/:patientId/appointment/:appointmentId
+router.get("/:patientId/appointment/:appointmentId", isLoggedIn , getRecordByAppointment);
+
+
 
 module.exports = router;

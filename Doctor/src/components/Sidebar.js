@@ -6,12 +6,12 @@ export default function Sidebar({ open, setOpen }) {
   const pathname = usePathname();
 
   const menuItems = [
-    { href: "/dashboard", icon: "bi bi-speedometer2", label: "Dashboard" },
-    { href: "/patients", icon: "bi bi-people-fill", label: "Patients" },
-    { href: "/appointments", icon: "bi bi-calendar-check", label: "Appointments" },
-    { href: "/beds", icon: "bi bi-hospital", label: "Bed Management" },
-    { href: "/staff", icon: "bi bi-person-badge-fill", label: "Staff" },
-    { href: "/reports", icon: "bi bi-bar-chart-line", label: "Reports" },
+    { href: "/receptionist/dashboard", icon: "bi bi-speedometer2", label: "Dashboard" },
+    { href: "/receptionist/patients", icon: "bi bi-people-fill", label: "Patients" },
+    { href: "/receptionist/appointments", icon: "bi bi-calendar-check", label: "Appointments" },
+    { href: "/receptionist/beds", icon: "bi bi-hospital", label: "Bed Management" },
+    { href: "/receptionist/staff", icon: "bi bi-person-badge-fill", label: "Staff" },
+    { href: "/receptionist/complete-appointment", icon: "bi bi-cash-stack", label: "Payments" },
   ];
 
   return (
@@ -83,7 +83,6 @@ export default function Sidebar({ open, setOpen }) {
           </div>
           <div>
             <p className="font-medium text-gray-800">Receptionist</p>
-            <p className="text-xs text-gray-500">Admin Account</p>
           </div>
         </div>
       </div>

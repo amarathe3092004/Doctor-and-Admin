@@ -16,7 +16,7 @@ export default function FinalBillPage() {
           ⚠️ No billing data found. Please generate a bill first.
         </h2>
         <button
-          onClick={() => navigate("/billing")}
+          onClick={() => navigate("/receptionist/billing")}
           className="mt-4 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2 rounded-lg"
         >
           Back to Billing
@@ -39,7 +39,7 @@ export default function FinalBillPage() {
 
       <div className="text-center mt-6">
         <button
-          onClick={() => navigate("/billing")}
+          onClick={() => navigate("/receptionist/billing")}
           className="bg-gray-600 hover:bg-gray-700 text-white px-5 py-2 rounded-lg"
         >
           ⬅ Back to Billing Page

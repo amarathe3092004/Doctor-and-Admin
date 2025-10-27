@@ -143,3 +143,62 @@ exports.deletePatientRecord = async (req, res) => {
     res.status(500).json({ message: error.message });
   }
 };
+
+// ✅ Get patient record by appointment ID and patient ID
+exports.getRecordByAppointment = async (req, res) => {
+  try {
+    const { patientId, appointmentId } = req.params;
+
+    if (!patientId || !appointmentId) {
+      return res.status(400).json({ message: "Patient ID and Appointment ID are required" });
+    }
+
+    const record = await PatientRecord.findOne({
+      patient_id: patientId,
+      appointment_id: appointmentId
+    })
+      .populate("doctor_id", "name specialization")
+      .populate("patient_id", "name email");
+
+    if (!record) {
+      return res.status(404).json({ message: "No record found for this appointment" });
+    }
+
+    res.status(200).json({
+      message: "Record fetched successfully",
+      record
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// ✅ Get all records for a specific patient and doctor
+exports.getRecordsByPatientAndDoctor = async (req, res) => {
+  try {
+    const { patientId, doctorId } = req.params;
+
+    if (!patientId || !doctorId) {
+      return res.status(400).json({ message: "Patient ID and Doctor ID are required" });
+    }
+
+    const records = await PatientRecord.find({
+      patient_id: patientId,
+      doctor_id: doctorId
+    })
+      .populate("doctor_id", "name specialization")
+      .populate("patient_id", "name email")
+      .sort({ createdAt: -1 }); // show recent first
+
+    if (records.length === 0) {
+      return res.status(404).json({ message: "No records found for this patient-doctor pair" });
+    }
+
+    res.status(200).json({
+      message: `Found ${records.length} records for patient ${patientId} with doctor ${doctorId}`,
+      records
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};

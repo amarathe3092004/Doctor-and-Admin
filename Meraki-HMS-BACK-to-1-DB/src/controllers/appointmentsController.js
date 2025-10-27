@@ -24,6 +24,69 @@ exports.registerPatient = async (req, res) => {
 };
 
 // ==============================
+// Get all patients registered by recptionist using hospitalId
+// ==============================
+exports.getAllRegisteredPatients  = async (req, res) => {
+  try {
+    const { hospitalId } = req.params;
+
+    if (!hospitalId) {
+      return res.status(400).json({ message: "hospitalId is required" });
+    }
+
+    const patients = await ReceptionistPatient.find({ hospitalId }).sort({ createdAt: -1 });
+
+    if (!patients || patients.length === 0) {
+      return res.status(404).json({ message: "No patients found for this hospital" });
+    }
+
+    res.json(patients);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Delete patient by phone or email
+exports.deletePatient = async (req, res) => {
+  try {
+    const { phone, email, hospitalId } = req.body;
+
+    // Validate required fields
+    if (!hospitalId) {
+      return res.status(400).json({ message: "hospitalId is required" });
+    }
+
+    // Ensure at least one identifier is provided
+    if (!phone && !email) {
+      return res
+        .status(400)
+        .json({ message: "Please provide phone or email to delete patient" });
+    }
+
+    // Find and delete patient by hospitalId + phone/email
+    const deletedPatient = await ReceptionistPatient.findOneAndDelete({
+      hospitalId,
+      $or: [{ phone }, { email }],
+    });
+
+    if (!deletedPatient) {
+      return res.status(404).json({ message: "Patient not found" });
+    }
+
+    res.status(200).json({
+      message: "Patient deleted successfully",
+      deletedPatient,
+    });
+  } catch (error) {
+    console.error("Error deleting patient:", error);
+    res.status(500).json({
+      message: "Internal Server Error",
+      error: error.message,
+    });
+  }
+};
+
+// ==============================
 // Set doctor availability (multiple slots)
 // ==============================
 exports.setDoctorAvailability = async (req, res) => {
