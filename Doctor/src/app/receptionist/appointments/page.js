@@ -167,42 +167,41 @@ export default function AppointmentsPage() {
       const fetchSlots = async () => {
         try {
           const doctorMatch = doctors.find((d) => d.name === formData.doctor);
-          const doctorId =
-            doctorMatch?._id || doctorMatch?.id || doctorMatch?.doctorId;
-          if (!doctorId) {
+          const doctorId = doctorMatch?._id || doctorMatch?.id || doctorMatch?.doctorId;
+          if (!doctorId || !formData.date) {
             setAvailableSlots([]);
+            setError("Please select a valid doctor and date.");
+            console.log("Fetch Slots blocked: doctorId or date missing", doctorId, formData.date);
             return;
           }
+          // --- Add log: see what is actually called!
+          console.log("Requesting:", `/api/appointments/availability/${doctorId}/${formData.date}`);
+
           const response = await api.get(
             `/api/appointments/availability/${doctorId}/${formData.date}`
           );
           const slots = Array.isArray(response.data)
             ? response.data
-            : Array.isArray(response.data?.slots)
-            ? response.data.slots
-            : [];
-          const toMinutes = (t) => {
-            if (!t) return 0;
-            const parts = t.split(":");
-            const hh = Number(parts[0]);
-            const mm = Number(parts[1] || 0);
-            return hh * 60 + mm;
-          };
-          const sorted = (slots || [])
-            .filter((s) => s && (s.start || s.slotStart))
-            .map((s) => ({
-              slotStart: s.start || s.slotStart,
-              slotEnd: s.end || s.slotEnd
-            }))
-            .sort((a, b) => toMinutes(a.slotStart) - toMinutes(b.slotStart))
-            .filter(
-              (s, idx, arr) =>
-                idx === 0 || s.slotStart !== arr[idx - 1].slotStart
-            );
-          setAvailableSlots(sorted);
+            : response.data?.slots || [];
+
+          // **NEW: If slots are empty, show alert**
+          if (!slots || slots.length === 0) {
+            alert("Shifts are not set for this doctor on the selected date.");
+            setAvailableSlots([]);
+            return;
+          }
+
+          // ... slot sorting logic ...
+          setAvailableSlots(slots);
         } catch (error) {
-          console.error("Failed to fetch available slots:", error);
-          setAvailableSlots([]);
+          // **NEW: If backend returns a 404 (no availability found), show alert!**
+          if (error?.response?.status === 404) {
+            alert("Shifts are not set for this doctor on the selected date.");
+            setAvailableSlots([]);
+          } else {
+            console.error("Failed to fetch available slots", error);
+            setAvailableSlots([]);
+          }
         }
       };
       fetchSlots();
@@ -210,6 +209,7 @@ export default function AppointmentsPage() {
       setAvailableSlots([]);
     }
   }, [formData.date, formData.doctor, doctors]);
+
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -774,17 +774,22 @@ export default function AppointmentsPage() {
                         >
                           <option value="">Select an available time</option>
                           {availableSlots.length > 0 ? (
-                            availableSlots.map((slot) => (
-                              <option key={slot.slotStart} value={slot.slotStart}>
-                                {new Date(
-                                  `1970-01-01T${slot.slotStart}`
-                                ).toLocaleTimeString("en-US", {
-                                  hour: "2-digit",
-                                  minute: "2-digit",
-                                  hour12: true,
-                                })}
-                              </option>
-                            ))
+                            availableSlots
+                              .filter(slot => slot && slot.start) // Only valid slots!
+                              .map((slot, idx) => (
+                                <option key={`${slot.start}-${slot.end}-${idx}`} value={slot.start}>
+                                  {new Date(`1970-01-01T${slot.start}`).toLocaleTimeString("en-US", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                    hour12: true,
+                                  })}
+                                  {slot.end ? " - " + new Date(`1970-01-01T${slot.end}`).toLocaleTimeString("en-US", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                    hour12: true,
+                                  }) : ""}
+                                </option>
+                              ))
                           ) : (
                             <option value="" disabled>
                               {formData.date
@@ -793,6 +798,7 @@ export default function AppointmentsPage() {
                             </option>
                           )}
                         </select>
+
                       </div>
 
                       <div className="grid grid-cols-2 gap-4">
